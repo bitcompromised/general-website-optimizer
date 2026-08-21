@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web Optimizer — test page</title>
+<!-- Loaded first, exactly like @run-at document-start. -->
+<script src="../web-optimizer.user.js"></script>
+<style>
+  body{font:14px/1.5 system-ui,sans-serif;background:#0f1115;color:#dfe3ea;margin:0;padding:24px;max-width:900px}
+  h1{font-size:18px} h2{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:#7d8598;margin:22px 0 8px}
+  .ad-slot,.advert,#div-gpt-ad-top{background:#2a1f1f;border:1px dashed #6b4a4a;min-height:250px;
+    display:flex;align-items:center;justify-content:center;color:#a97}
+  #ads{height:2px;width:1px}
+  table{border-collapse:collapse;font:12px ui-monospace,Menlo,monospace;width:100%}
+  td{border-bottom:1px solid #232733;padding:3px 6px;vertical-align:top}
+  td:first-child{color:#8fc2ff;width:230px}
+  button{font:12px system-ui;background:#1b1e27;color:#dfe3ea;border:1px solid #2a2e3a;border-radius:6px;padding:6px 10px;cursor:pointer}
+  .card{background:#151821;border:1px solid #232733;border-radius:8px;padding:12px;margin:8px 0}
+  code{color:#c8a04a}
+</style>
+</head>
+<body>
+<h1>Web Optimizer — test page</h1>
+<p>Everything below imitates what a monetized page does on load. Press <code>Alt+O</code> for settings,
+<code>Alt+D</code> for the traffic log.</p>
+
+<h2>Ad containers (should be gone)</h2>
+<div class="ad-slot">leaderboard ad slot</div>
+<div id="div-gpt-ad-top">GPT slot</div>
+<div class="sidebarAdvert advert">camelCase ad container</div>
+<ins class="adsbygoogle" style="display:block;height:90px;background:#333">adsbygoogle</ins>
+
+<h2>Ad-block bait (should survive)</h2>
+<div id="ads"></div>
+<div class="card">bait height: <b id="bait">?</b> — a detector reads this and expects a non-zero number.</div>
+
+<h2>Article content (must survive)</h2>
+<div class="card" id="content">
+  <p>Real content with a <a href="https://example.com/page?utm_source=news&utm_medium=email&id=7">tracked link</a>
+  and a <a href="https://r.example.net/redirect?url=https%3A%2F%2Fexample.org%2Ftarget">redirector link</a>.</p>
+</div>
+
+<h2>Third-party frames &amp; pixels</h2>
+<iframe src="https://tpc.googlesyndication.com/safeframe/1-0-40/html/container.html" width="300" height="250" title="ad"></iframe>
+<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" width="200" height="113" title="video" id="keep-frame"></iframe>
+
+<h2>What the page read about you</h2>
+<table id="fp"></table>
+
+<h2>Fire more telemetry</h2>
+<p><button id="again">send another round</button> <button id="showdiag">open diagnostics</button></p>
+<table id="results"></table>
+
+<script>
+(function () {
+  const log = [];
+  function note(k, v) { log.push([k, v]); }
+
+  /* --- what a fingerprinter reads --- */
+  const fp = [
+    ['navigator.userAgent', navigator.userAgent],
+    ['navigator.platform', navigator.platform],
+    ['navigator.languages', String(navigator.languages)],
+    ['navigator.hardwareConcurrency', navigator.hardwareConcurrency],
+    ['navigator.deviceMemory', navigator.deviceMemory],
+    ['screen.width x height', screen.width + ' x ' + screen.height],
+    ['devicePixelRatio', devicePixelRatio],
+    ['timezone', Intl.DateTimeFormat().resolvedOptions().timeZone],
+    ['getTimezoneOffset', new Date().getTimezoneOffset()],
+    ['navigator.plugins.length', navigator.plugins.length],
+    ['document.referrer', document.referrer || '(empty)'],
+  ];
+  const c = document.createElement('canvas');
+  c.width = 60; c.height = 20;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f60'; ctx.fillRect(0, 0, 60, 20);
+  ctx.fillStyle = '#069'; ctx.font = '11px sans-serif'; ctx.fillText('fp-test', 2, 14);
+  fp.push(['canvas hash', c.toDataURL().slice(-24)]);
+  const gl = document.createElement('canvas').getContext('webgl');
+  if (gl) {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    fp.push(['webgl renderer', dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'n/a']);
+  }
+  document.getElementById('fp').innerHTML = fp
+    .map(([k, v]) => '<tr><td>' + k + '</td><td>' + String(v).slice(0, 90) + '</td></tr>').join('');
+
+  /* --- telemetry, one of each vector --- */
+  function round() {
+    log.length = 0;
+
+    const img = new Image();
+    img.src = 'https://www.google-analytics.com/collect?v=1&tid=UA-1234-5&cid=abc-123&t=pageview';
+    note('new Image() pixel', 'requested');
+
+    const s = document.createElement('script');
+    s.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-TEST';
+    document.head.appendChild(s);
+    note('script tag', s.src ? 'src survived: ' + s.src : 'src neutralized');
+
+    fetch('https://api.segment.io/v1/track', {
+      method: 'POST',
+      body: JSON.stringify({ userId: 'user-9f31', event: 'Page Viewed', context: { ip: '203.0.113.9' } }),
+    }).then((r) => note('fetch → segment.io', 'status ' + r.status)).catch((e) => note('fetch → segment.io', 'error'));
+
+    const x = new XMLHttpRequest();
+    x.open('POST', 'https://api2.amplitude.com/2/httpapi');
+    x.onload = () => note('xhr → amplitude', 'status ' + x.status);
+    x.onerror = () => note('xhr → amplitude', 'network error');
+    x.send('api_key=demo&device_id=DEV-77&user_id=user-9f31');
+
+    note('sendBeacon', navigator.sendBeacon('https://analytics.example.com/beacon?uid=user-9f31&sid=S-42', 'dwell=8100')
+      ? 'returned true' : 'returned false');
+
+    // First-party telemetry: not blocked, so this is what rewrite rules are for.
+    fetch('/api/telemetry?uid=user-9f31&session=S-42&plan=pro', { method: 'GET' })
+      .then((r) => note('first-party /api/telemetry', 'status ' + r.status))
+      .catch(() => note('first-party /api/telemetry', 'sent'));
+
+    const ws = new WebSocket('wss://ws.tracking.example.com/live');
+    note('WebSocket', 'readyState ' + ws.readyState + (ws.readyState === 3 ? ' (blocked)' : ''));
+
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ event: 'purchase', value: 129.99, email: 'user@example.com' });
+    note('dataLayer.push', 'called');
+    if (window.fbq) { window.fbq('track', 'Purchase', { value: 129.99, currency: 'USD' }); note('fbq', 'called'); }
+
+    document.cookie = '_ga=GA1.2.998877.1699999999;path=/';
+    document.cookie = '_fbp=fb.1.1699999999.55443322;path=/';
+    localStorage.setItem('amplitude_deviceId', 'DEV-77');
+    note('cookies written', document.cookie.indexOf('_ga') !== -1 ? '_ga stored' : '_ga refused');
+
+    setTimeout(paint, 400);
+  }
+
+  function paint() {
+    document.getElementById('results').innerHTML = log
+      .map(([k, v]) => '<tr><td>' + k + '</td><td>' + v + '</td></tr>').join('');
+    const bait = document.getElementById('ads');
+    document.getElementById('bait').textContent = bait ? bait.getBoundingClientRect().height + 'px' : 'element removed';
+  }
+
+  document.getElementById('again').onclick = round;
+  document.getElementById('showdiag').onclick = () => window.__webOptimizer && window.__webOptimizer.open('traffic');
+  round();
+})();
+</script>
+</body>
+</html>
